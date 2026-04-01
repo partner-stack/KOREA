@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+
+<html lang="zh-TW">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+
+    <title>釜山旅遊手冊 - v33 穩定編輯版</title>
+
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+    <style>
+
+        :root { --app-bg: #FFFDF0; --primary: #F59E0B; }
+
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: var(--app-bg); color: #1e1b4b; -webkit-tap-highlight-color: transparent; }
+
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+
+        .glass-card { background: white; border-radius: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.02); border: 1px solid #fef3c7; }
+
+        #map { height: 260px; border-radius: 24px; z-index: 10; border: 4px solid white; box-shadow: 0 8px 20px rgba(0,0,0,0.06); }
+
+        .user-pos { width: 14px; height: 14px; background: #3b82f6; border: 2px solid white; border-radius: 50%; box-shadow: 0 0 0 rgba(59, 130, 246, 0.4); animation: pulse 2s infinite; }
+
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); } 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); } }
+
+        .check-item.done { background-color: #f9fafb; opacity: 0.6; }
+
+        .check-item.done span { text-decoration: line-through; color: #9ca3af; }
+
+        .nav-blur { background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); }
+
+        .toast { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: white; padding: 8px 20px; border-radius: 50px; font-size: 12px; z-index: 9999; }
+
+        .editable-input { background: transparent; border: none; width: 100%; outline: none; transition: all 0.2s; border-bottom: 1px dashed transparent; }
+
+        .editable-input:focus { border-bottom-color: #FDE68A; background: #FFFBEB; }
+
+    </style>
+
+</head>
+
+<body>
+
+    <div id="app" class="max-w-md mx-auto min-h-screen pb-32 relative">
+
+        <div v-if="toastMsg" class="toast">{{ toastMsg }}</div>
+
+
+
+        <header class="p-6 pb-2 sticky top-0 bg-[#FFFDF0]/90 backdrop-blur z-[2000]">
+
+            <div class="flex justify-between items-end">
+
+                <div>
+
+                    <h1 class="text-3xl font-black text-yellow-900 italic leading-none">Busan!</h1>
+
+                    <p class="text-[10px] font-bold text-yellow-600 tracking-widest uppercase">Travel Planner v33</p>
+
+                </div>
+
+                <div v-if="weather.temp !== null" class="bg-white px-3 py-1.5 rounded-2xl shadow-sm border border-yellow-100 flex items-center space-x-2">
+
+                    <img :src="weather.icon" class="w-6 h-6" />
+
+                    <span class="font-black text-sm text-gray-700">{{ weather.temp }}°</span>
+
+                </div>
+
+            </div>
+
+
+
+            <div v-if="activeTab === 'itinerary'" class="flex space-x-3 mt-6 overflow-x-auto hide-scrollbar py-2">
+
+                <button v-for="(d, i) in dates" :key="i" @click="currentDay = i"
+
+                        class="flex-shrink-0 w-14 h-16 rounded-2xl flex flex-col items-center justify-center transition-all shadow-sm"
+
+                        :class="currentDay === i ? 'bg-yellow-400 text-white font-bold scale-105' : 'bg-white text-gray-300'">
+
+                    <span class="text-[9px] uppercase">{{ d.week }}</span>
+
+                    <span class="text-xl font-black">{{ d.day }}</span>
+
+                </button>
+
+            </div>
+
+        </header>
+
+
+
+        <main class="px-5 py-4">
+
+            <!-- ITINERARY -->
+
+            <div v-if="activeTab === 'itinerary'" class="space-y-5">
+
+                <div class="relative">
+
+                    <div id="map"></div>
+
+                    <button @click="reCenter" class="absolute bottom-4 right-4 z-[1000] bg-white w-10 h-10 rounded-xl shadow-lg flex items-center justify-center border border-gray-100">
+
+                        <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path></svg>
+
+                    </button>
+
+                </div>
+
+
+
+                <div class="space-y-4">
+
+                    <div v-for="(item, index) in schedule[currentDay]" :key="item.id" class="glass-card flex overflow-hidden">
+
+                        <!-- 序號與移除 -->
+
+                        <div class="bg-gray-50/50 w-8 flex flex-col items-center py-4 space-y-2">
+
+                            <span class="text-[10px] font-black text-gray-300">{{ index + 1 }}</span>
+
+                            <div class="h-px w-4 bg-gray-200"></div>
+
+                        </div>
+
+
+
+                        <div class="p-5 flex-1 space-y-2">
+
+                            <div class="flex items-center justify-between">
+
+                                <input v-model="item.time" class="bg-yellow-50 text-yellow-700 px-2 py-0.5 rounded text-[10px] font-black w-14 text-center outline-none">
+
+                                <button @click="removePlan(index)" class="text-gray-300 hover:text-red-400 p-1">
+
+                                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"></path></svg>
+
+                                </button>
+
+                            </div>
+
+                            
+
+                            <input v-model="item.location" placeholder="景點名稱" class="editable-input text-base font-black text-gray-800">
+
+                            
+
+                            <div class="flex items-center space-x-1 border-b border-gray-50 pb-1">
+
+                                <span class="text-[10px] opacity-40">📍</span>
+
+                                <input v-model="item.address" placeholder="點擊輸入地址" class="editable-input text-[10px] text-gray-400 italic">
+
+                                <button v-if="item.address" @click="copy(item.address)" class="text-[9px] text-blue-400 font-bold shrink-0">複製</button>
+
+                            </div>
+
+
+
+                            <div class="bg-blue-50/30 p-2 rounded-lg mt-1">
+
+                                <textarea v-model="item.review" rows="1" @input="autoResize" class="w-full bg-transparent text-[11px] text-blue-800 outline-none leading-relaxed" placeholder="新增旅行筆記..."></textarea>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+
+
+                <button @click="addPlan" class="w-full py-5 bg-white border-2 border-dashed border-yellow-200 rounded-2xl text-yellow-600 font-black text-sm shadow-sm active:scale-[0.98] transition-transform">
+
+                    ＋ 在 {{ dates[currentDay].day }} 號新增景點
+
+                </button>
+
+            </div>
+
+
+
+            <!-- PACKING -->
+
+            <div v-if="activeTab === 'packing'" class="space-y-6 pb-10">
+
+                <div class="bg-yellow-400 p-6 rounded-[28px] text-white shadow-lg shadow-yellow-100">
+
+                    <div class="flex justify-between items-end mb-3">
+
+                        <h2 class="text-3xl font-black">{{ packProgress }}%</h2>
+
+                        <span class="text-xs font-bold">{{ packedCount }} / {{ totalPackingItems }} Items</span>
+
+                    </div>
+
+                    <div class="w-full bg-white/30 h-1.5 rounded-full overflow-hidden">
+
+                        <div class="bg-white h-full transition-all duration-500" :style="{ width: packProgress + '%' }"></div>
+
+                    </div>
+
+                </div>
+
+
+
+                <div v-for="(items, category) in packingList" :key="category" class="space-y-3">
+
+                    <h3 class="text-[11px] font-black text-gray-400 uppercase tracking-widest px-1">{{ category }}</h3>
+
+                    <div class="grid grid-cols-2 gap-2">
+
+                        <div v-for="(item, idx) in items" :key="idx" 
+
+                             class="check-item glass-card p-3 flex items-center justify-between" 
+
+                             :class="{ 'done': item.done }" 
+
+                             @click="item.done = !item.done">
+
+                            <div class="flex items-center space-x-2 overflow-hidden">
+
+                                <div class="w-4 h-4 rounded border flex items-center justify-center shrink-0" 
+
+                                     :class="item.done ? 'bg-emerald-500 border-emerald-500' : 'border-gray-200'">
+
+                                    <svg v-if="item.done" class="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M5 13l4 4L19 7"></path></svg>
+
+                                </div>
+
+                                <span class="text-xs font-bold truncate">{{ item.name }}</span>
+
+                            </div>
+
+                            <button @click.stop="removeItem(category, idx)" class="text-gray-200 hover:text-red-400"><svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"></path></svg></button>
+
+                        </div>
+
+                        <div class="glass-card p-1.5 flex items-center border-dashed border-2 border-yellow-100 bg-yellow-50/10">
+
+                            <input v-model="newItemInputs[category]" @keyup.enter="addItem(category)" placeholder="新增..." class="bg-transparent w-full px-2 text-xs font-bold outline-none">
+
+                            <button @click="addItem(category)" class="bg-yellow-400 text-white w-6 h-6 rounded-lg flex items-center justify-center shrink-0 font-black">+</button>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+
+
+            <!-- TOOLS -->
+
+            <div v-if="activeTab === 'tools'" class="space-y-4">
+
+                <div class="glass-card p-6">
+
+                    <h3 class="font-black text-gray-400 text-xs mb-4 uppercase tracking-widest">匯率換算</h3>
+
+                    <div class="flex items-center space-x-3 mb-4">
+
+                        <div class="flex-1 relative">
+
+                            <span class="absolute left-3 top-1/2 -translate-y-1/2 font-black text-gray-200">₩</span>
+
+                            <input v-model.number="krw" type="number" class="w-full bg-slate-50 p-4 pl-8 rounded-xl text-2xl font-black text-emerald-600 outline-none">
+
+                        </div>
+
+                        <div class="text-gray-300 font-bold">➜</div>
+
+                        <div class="flex-1 bg-emerald-600 p-4 rounded-xl text-white text-center shadow-lg shadow-emerald-50">
+
+                            <p class="text-[9px] opacity-60 uppercase">TWD</p>
+
+                            <p class="text-xl font-black">{{ Math.round(krw * 0.024).toLocaleString() }}</p>
+
+                        </div>
+
+                    </div>
+
+                    <p class="text-[9px] text-gray-400 text-center italic">當前匯率參考：1 KRW ≈ 0.024 TWD</p>
+
+                </div>
+
+            </div>
+
+        </main>
+
+
+
+        <nav class="nav-blur fixed bottom-0 left-0 right-0 max-w-md mx-auto flex justify-around items-center h-20 border-t border-gray-50 z-[5000] rounded-t-[32px] shadow-2xl">
+
+            <button @click="activeTab = 'itinerary'" class="flex flex-col items-center w-20" :class="activeTab === 'itinerary' ? 'text-yellow-500' : 'text-gray-300'"><span class="text-xl">📅</span><span class="text-[9px] font-black mt-1">PLAN</span></button>
+
+            <button @click="activeTab = 'packing'" class="flex flex-col items-center w-20" :class="activeTab === 'packing' ? 'text-yellow-500' : 'text-gray-300'"><span class="text-xl">🧳</span><span class="text-[9px] font-black mt-1">PACK</span></button>
+
+            <button @click="activeTab = 'tools'" class="flex flex-col items-center w-20" :class="activeTab === 'tools' ? 'text-yellow-500' : 'text-gray-300'"><span class="text-xl">⚡</span><span class="text-[9px] font-black mt-1">TOOL</span></button>
+
+        </nav>
+
+    </div>
+
+
+
+    <script>
+
+        const { createApp, ref, onMounted, watch, nextTick, computed } = Vue;
+
+
+
+        createApp({
+
+            setup() {
+
+                const activeTab = ref('itinerary');
+
+                const currentDay = ref(0);
+
+                const toastMsg = ref('');
+
+                const weather = ref({ temp: null, icon: '' });
+
+                const krw = ref(null);
+
+                const newItemInputs = ref({ '必需品': '', '衣物': '', '日常洗漱': '', '電子產品': '', '化妝品': '', '雜物': '' });
+
+                const dates = [
+
+                    { day: '16', week: 'Thu' }, 
+
+                    { day: '17', week: 'Fri' }, 
+
+                    { day: '18', week: 'Sat' }, 
+
+                    { day: '19', week: 'Sun' }, 
+
+                    { day: '20', week: 'Mon' }
+
+                ];
+
+
+
+                const initialPacking = {
+
+                    '必需品': ['身分證', '護照', '現金', '信用卡', '鑰匙'],
+
+                    '衣物': ['外套', '鞋子', '拖鞋', '睡衣', '項鍊', '戒指', '內衣', '內褲', '襪子', '包包', '魔鏡'],
+
+                    '日常洗漱': ['毛巾', '浴巾', '牙刷', '牙膏', '洗面乳', '梳子', '鏡子', '捲髮棒', '護髮'],
+
+                    '電子產品': ['行動電源', '耳機', '相機', '腳架', '延長線', '轉接頭', '充電線', '充電頭'],
+
+                    '化妝品': ['粉底液', '定妝噴霧', '遮瑕', '防曬', '眉筆', '睫毛膏', '眼影', '眼線', '修容', '腮紅', '口紅', '護唇膏', '卸妝乳', '面膜', '隱形眼鏡', '睫毛夾'],
+
+                    '雜物': ['雨傘', '胃藥', '衛生紙', '濕紙巾']
+
+                };
+
+
+
+                // 讀取/儲存 行李
+
+                const savedPacking = localStorage.getItem('busan_v33_packing');
+
+                const packingList = ref(savedPacking ? JSON.parse(savedPacking) : Object.keys(initialPacking).reduce((acc, cat) => {
+
+                    acc[cat] = initialPacking[cat].map(name => ({ name, done: false })); return acc;
+
+                }, {}));
+
+
+
+                // 讀取/儲存 行程
+
+                const savedSchedule = localStorage.getItem('busan_v33_schedule');
+
+                const schedule = ref(savedSchedule ? JSON.parse(savedSchedule) : [[],[],[],[],[]]);
+
+                
+
+                // 如果是第一次使用，預設一些資料
+
+                if (schedule.value.every(day => day.length === 0)) {
+
+                    schedule.value[0] = [{ id: Date.now(), time: '14:40', location: '桃園國際機場', lat: 25.0797, lng: 121.2342, address: '桃園市大園區航站南路9號', review: 'BR164 航班' }];
+
+                }
+
+
+
+                watch(packingList, (v) => localStorage.setItem('busan_v33_packing', JSON.stringify(v)), { deep: true });
+
+                watch(schedule, (v) => localStorage.setItem('busan_v33_schedule', JSON.stringify(v)), { deep: true });
+
+
+
+                // 行李計算
+
+                const totalPackingItems = computed(() => Object.values(packingList.value).flat().length);
+
+                const packedCount = computed(() => Object.values(packingList.value).flat().filter(i => i.done).length);
+
+                const packProgress = computed(() => totalPackingItems.value ? Math.round((packedCount.value/totalPackingItems.value)*100) : 0);
+
+
+
+                const addItem = (cat) => { 
+
+                    const val = newItemInputs.value[cat].trim();
+
+                    if (!val) return; 
+
+                    packingList.value[cat].push({ name: val, done: false }); 
+
+                    newItemInputs.value[cat] = ''; 
+
+                };
+
+                const removeItem = (cat, idx) => packingList.value[cat].splice(idx, 1);
+
+
+
+                // 行程操作
+
+                const addPlan = () => {
+
+                    const newPlan = { 
+
+                        id: Date.now() + Math.random(), 
+
+                        time: '12:00', 
+
+                        location: '', 
+
+                        address: '', 
+
+                        review: '', 
+
+                        lat: 35.17, 
+
+                        lng: 129.07 
+
+                    };
+
+                    schedule.value[currentDay.value].push(newPlan);
+
+                    showToast('已新增空白行程');
+
+                };
+
+                const removePlan = (idx) => {
+
+                    schedule.value[currentDay.value].splice(idx, 1);
+
+                };
+
+
+
+                // 地圖相關
+
+                let map; let markers = []; let userMarker = null;
+
+                const initMap = () => { 
+
+                    if (map) return; 
+
+                    map = L.map('map', { zoomControl: false, attributionControl: false }).setView([35.17, 129.07], 12); 
+
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png').addTo(map); 
+
+                    trackLoc(); 
+
+                };
+
+                const refreshMarkers = () => { 
+
+                    if (!map) return; 
+
+                    markers.forEach(m => map.removeLayer(m)); 
+
+                    markers = []; 
+
+                    const pts = []; 
+
+                    schedule.value[currentDay.value].forEach((p, i) => { 
+
+                        if (p.lat && p.location) { 
+
+                            const icon = L.divIcon({ html: `<div style="background:#F59E0B; color:white; width:20px; height:20px; border-radius:50%; border:2px solid white; display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:900;">${i+1}</div>`, className: '', iconSize: [20,20] }); 
+
+                            const m = L.marker([p.lat, p.lng], { icon }).addTo(map); 
+
+                            markers.push(m); pts.push([p.lat,p.lng]); 
+
+                        }
+
+                    }); 
+
+                    if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] }); 
+
+                };
+
+                const trackLoc = () => { 
+
+                    if (navigator.geolocation) navigator.geolocation.watchPosition(pos => { 
+
+                        const { latitude: lat, longitude: lng } = pos.coords; 
+
+                        if (userMarker) userMarker.setLatLng([lat, lng]); 
+
+                        else userMarker = L.marker([lat, lng], { icon: L.divIcon({ html: '<div class="user-pos"></div>', className: '', iconSize: [14,14] }) }).addTo(map); 
+
+                    }, null, { enableHighAccuracy: true }); 
+
+                };
+
+                const reCenter = () => userMarker ? map.setView(userMarker.getLatLng(), 15) : refreshMarkers();
+
+                
+
+                // 工具
+
+                const showToast = (msg) => { toastMsg.value = msg; setTimeout(() => toastMsg.value = '', 1500); };
+
+                const copy = (t) => { if (!t) return; navigator.clipboard.writeText(t); showToast('地址已複製'); };
+
+                const autoResize = (e) => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; };
+
+
+
+                onMounted(() => {
+
+                    fetch(`https://api.openweathermap.org/data/2.5/weather?lat=35.17&lon=129.07&appid=895284fb0d2c99d77e3054832d18d361&units=metric`).then(r=>r.json()).then(d=>weather.value={temp:Math.round(d.main.temp),icon:`https://openweathermap.org/img/wn/${d.weather[0].icon}@2x.png`}).catch(() => {});
+
+                    initMap(); refreshMarkers();
+
+                });
+
+
+
+                watch([currentDay, activeTab], async () => { if (activeTab.value === 'itinerary') { await nextTick(); initMap(); refreshMarkers(); } });
+
+
+
+                return { activeTab, currentDay, schedule, packingList, totalPackingItems, packedCount, packProgress, weather, krw, newItemInputs, addItem, removeItem, reCenter, copy, addPlan, removePlan, autoResize, toastMsg, dates };
+
+            }
+
+        }).mount('#app');
+
+    </script>
+
+</body>
+
+</html>
